@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tinymem"
+version = "0.0.1"
+description = "Lightweight JSON-first memory subsystem for LLM agents — anchor + chain retrieval without vector embeddings."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "TinyMem Contributors" }]
+keywords = ["llm", "agent", "memory", "anchor", "chain", "retrieval"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+dependencies = [
+    "tinydb>=4.8",
+    "filelock>=3.13",
+]
+
+[project.optional-dependencies]
+toon = ["toon"]              # token-oriented serialization (pending pin)
+embedding = ["sentence-transformers>=2.5"]  # optional Phase 2 anchor embeddings
+dev = [
+    "pytest>=8",
+    "pytest-cov",
+    "ruff",
+    "black",
+    "mypy",
+]
+
+[project.scripts]
+tinymem = "tinymem.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tinymem"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src/tinymem"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

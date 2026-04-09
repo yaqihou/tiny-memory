@@ -1,0 +1,57 @@
+# Example TinyMem configuration file.
+#
+# Copy this to `.tinymem.toml` at your project root (or pass its path via
+# `--config` to the CLI) and adjust to taste. Everything here maps directly
+# onto fields of the `TinyMemConfig` dataclass that `MemoryStore` consumes.
+
+[store]
+# Paths are relative to the config file's directory. Keep both files under
+# source control if you want memory portability; gitignore them if the store
+# contains per-user data.
+memories_path  = ".tinymem/memories.json"
+chains_path    = ".tinymem/chains.json"
+metadata_path  = ".tinymem/metadata.json"
+lock_path      = ".tinymem/tinymem.lock"
+
+[vocabulary]
+# Optional overrides — default to the bundled files under
+# `src/tinymem/data/`. Point these at your own if you want to extend the
+# canonical vocabulary without editing the package.
+canonical_vocabulary_path = ""  # empty = use bundled default
+synonyms_path             = ""  # empty = use bundled default
+
+[retrieval]
+# Stage-3 context assembly: cap total memories returned per `recall_memory()`
+# and bound chain traversal.
+default_top_k          = 10
+default_max_hops       = 2
+default_activation_decay = 0.5
+default_min_activation = 0.3
+
+[consolidation]
+# Lazy-threshold trigger: how many writes before the next `record_memory()`
+# runs a synchronous consolidation pass. See TRD §6.6.
+write_threshold  = 20
+max_entries      = 50
+max_links        = 30
+max_wall_time_s  = 10
+
+[llm]
+# TinyMem assumes an LLM is always upstream (ADR 0002). Consolidation calls
+# through this configured client. Point `provider` at one of the built-in
+# adapters or a custom dotted path implementing the `LLMClient` protocol.
+provider = "anthropic"        # "openai" | "anthropic" | "dotted.path:ClassName"
+model    = "claude-haiku-4-5-20251001"
+# API keys are read from environment variables by default
+# (ANTHROPIC_API_KEY / OPENAI_API_KEY). Override via env or an explicit
+# `api_key_env = "MY_KEY_VAR"` if you prefer.
+
+[dedup]
+# Content-hash deduplication on record_memory(). Two writes of the same
+# hashed content within the same scope, inside this window, collapse to the
+# existing entry id.
+window_minutes = 5
+
+[logging]
+# Structured log level for the library; the host agent can override.
+level = "INFO"

@@ -1,0 +1,53 @@
+{
+  "_meta": {
+    "version": 1,
+    "description": "Canonical vocabulary for TinyMem anchor dimensions. Terms listed here are the 'menu' the agent defaults to; compound extensions (e.g. 'frustration→relief') and context_cues remain allowed. See dev-refs/04-anchor-chain-innovation.md §3.8.",
+    "last_updated": "2026-04-09"
+  },
+  "sentiment": [
+    "neutral",
+    "frustration",
+    "breakthrough",
+    "confusion",
+    "satisfaction",
+    "urgency",
+    "curiosity",
+    "frustration→relief"
+  ],
+  "activity": [
+    "debugging",
+    "implementing",
+    "designing",
+    "reviewing",
+    "deploying",
+    "researching",
+    "refactoring",
+    "documenting",
+    "testing",
+    "brainstorming",
+    "negotiating",
+    "teaching",
+    "learning"
+  ],
+  "outcome": [
+    "resolved",
+    "abandoned",
+    "partial",
+    "ongoing",
+    "blocked",
+    "deferred"
+  ],
+  "domain": [
+    "backend",
+    "frontend",
+    "devops",
+    "data",
+    "security",
+    "design",
+    "architecture",
+    "documentation",
+    "research",
+    "product",
+    "general"
+  ]
+}
