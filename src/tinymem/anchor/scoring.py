@@ -275,6 +275,10 @@ class StructuralSimilarity:
     def _score_context_cues(self, query_cues: list[dict] | None, candidate_cues: list[dict] | None) -> float:
         """Score context cues using key match and value overlap.
 
+        Handles both formats:
+        - TRD format: [{"key": "k", "value": "v"}]
+        - Legacy format: [{"k": "v"}]
+
         For each shared key, computes Jaccard similarity between value sets.
         Overall score is average across all shared keys.
 
@@ -288,26 +292,29 @@ class StructuralSimilarity:
         if not query_cues or not candidate_cues:
             return 0.0
 
-        # Flatten to single dict (assuming cues are list of key-value pairs)
-        query_dict: dict[str, set[str]] = {}
-        for cue in query_cues:
-            for key, value in cue.items():
-                if key not in query_dict:
-                    query_dict[key] = set()
-                if isinstance(value, list):
-                    query_dict[key].update(str(v) for v in value)
+        def _normalize_cues(cues: list[dict]) -> dict[str, set[str]]:
+            """Normalize cues to {key: set(values)} regardless of input format."""
+            result: dict[str, set[str]] = {}
+            for cue in cues:
+                # TRD format: {"key": "k", "value": "v"} or {"key": "k", "value": ["v1", "v2"]}
+                if "key" in cue and "value" in cue:
+                    key = str(cue["key"])
+                    val = cue["value"]
+                    if isinstance(val, list):
+                        result.setdefault(key, set()).update(str(v) for v in val)
+                    else:
+                        result.setdefault(key, set()).add(str(val))
                 else:
-                    query_dict[key].add(str(value))
+                    # Legacy format: {"k": "v"} or {"k": ["v1", "v2"]}
+                    for key, value in cue.items():
+                        if isinstance(value, list):
+                            result.setdefault(key, set()).update(str(v) for v in value)
+                        else:
+                            result.setdefault(key, set()).add(str(value))
+            return result
 
-        candidate_dict: dict[str, set[str]] = {}
-        for cue in candidate_cues:
-            for key, value in cue.items():
-                if key not in candidate_dict:
-                    candidate_dict[key] = set()
-                if isinstance(value, list):
-                    candidate_dict[key].update(str(v) for v in value)
-                else:
-                    candidate_dict[key].add(str(value))
+        query_dict = _normalize_cues(query_cues)
+        candidate_dict = _normalize_cues(candidate_cues)
 
         # Find shared keys
         shared_keys = set(query_dict.keys()) & set(candidate_dict.keys())

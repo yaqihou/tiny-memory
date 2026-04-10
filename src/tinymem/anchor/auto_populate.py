@@ -121,6 +121,9 @@ def auto_populate(
     else:
         # Normalize caller-provided domain
         anchor["domain"] = synonym_map.normalize(anchor["domain"])
+        # Record novel domain if not canonical
+        if anchor.get("domain") and vocabulary and not vocabulary.is_canonical("domain", anchor["domain"]):
+            vocabulary.record_novel("domain", anchor["domain"])
 
     # ===== TOPIC =====
     if "topic" not in anchor:
@@ -131,6 +134,11 @@ def auto_populate(
     elif isinstance(anchor["topic"], list):
         # Normalize each topic
         anchor["topic"] = [synonym_map.normalize(t) for t in anchor["topic"]]
+        # Record novel topics (topic is NOT canonical - it's free-form)
+        # Just record them as novel for potential future analysis
+        if vocabulary:
+            for t in anchor["topic"]:
+                vocabulary.record_novel("topic", t)
 
     # ===== ACTIVITY =====
     if "activity" not in anchor:
@@ -141,6 +149,9 @@ def auto_populate(
     else:
         # Normalize caller-provided activity
         anchor["activity"] = synonym_map.normalize(anchor["activity"])
+        # Record novel activity if not canonical
+        if anchor.get("activity") and vocabulary and not vocabulary.is_canonical("activity", anchor["activity"]):
+            vocabulary.record_novel("activity", anchor["activity"])
 
     # ===== SENTIMENT =====
     if "sentiment" not in anchor:
@@ -149,6 +160,9 @@ def auto_populate(
     else:
         # Normalize caller-provided sentiment
         anchor["sentiment"] = synonym_map.normalize(anchor["sentiment"])
+        # Record novel sentiment if not canonical
+        if anchor.get("sentiment") and vocabulary and not vocabulary.is_canonical("sentiment", anchor["sentiment"]):
+            vocabulary.record_novel("sentiment", anchor["sentiment"])
 
     # ===== SALIENCE =====
     if "salience" not in anchor:

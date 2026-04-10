@@ -209,13 +209,11 @@ class TinyDBBackend:
         patch["updated_at"] = now_iso()
         
         self._entries_table.update(patch, q.id == entry_id)
-        self._increment_write_counter()
 
     def delete_entry(self, entry_id: str) -> None:
         """Delete an entry by ID."""
         q = Query()
         self._entries_table.remove(q.id == entry_id)
-        self._increment_write_counter()
 
     def find_entries(self, filter: EntryFilter) -> list[MemoryEntry]:
         """Find entries matching the given filter criteria."""
@@ -275,8 +273,7 @@ class TinyDBBackend:
         
         doc = self._link_to_doc(link)
         self._links_table.insert(doc)
-        self._increment_write_counter()
-        
+
         return link.link_id
 
     def find_links(
@@ -301,11 +298,18 @@ class TinyDBBackend:
         
         return [self._doc_to_link(doc) for doc in results]
 
+    def update_link(self, link_id: str, patch: dict) -> None:
+        """Update an existing chain link with a partial patch."""
+        q = Query()
+        results = self._links_table.search(q.link_id == link_id)
+        if not results:
+            raise KeyError(f"Link {link_id} not found")
+        self._links_table.update(patch, q.link_id == link_id)
+
     def delete_link(self, link_id: str) -> None:
         """Delete a chain link by ID."""
         q = Query()
         self._links_table.remove(q.link_id == link_id)
-        self._increment_write_counter()
 
     def iter_links(self) -> Iterator[ChainLink]:
         """Iterate over all chain links."""

@@ -6,7 +6,7 @@ and chain traversal into the three-stage retrieval pipeline.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Iterator
 
@@ -30,6 +30,7 @@ from tinymem.schema import (
 )
 from tinymem.backends.protocol import StorageBackend
 from tinymem.backends.tinydb_backend import TinyDBBackend
+from tinymem.consolidation.llm_client import LLMClient, ConsolidationNotConfigured
 
 
 @dataclass
@@ -48,6 +49,24 @@ class TinyMemConfig:
     # Ablation switches
     enable_anchor: bool = True
     enable_chain: bool = True
+
+    # Auto-linking (Phase 3.a)
+    enable_auto_link: bool = True
+    link_threshold: float = 0.5
+    max_links_per_insert: int = 10
+    session_window_seconds: int = 300  # 5 minutes (expert review: wider default)
+    same_session_strength: float = 0.4
+
+    # Hebbian reinforcement (Phase 3.a)
+    enable_hebbian: bool = True
+    hebbian_top_k: int = 5
+    hebbian_bump_amount: float = 0.1
+    hebbian_new_strength: float = 0.2
+    hebbian_cooldown_recalls: int = 5  # Expert review: cooldown to prevent feedback loops
+
+    # Consolidation (Phase 3.b)
+    llm_client: LLMClient | None = None
+    consolidation_threshold: int = 20
 
 
 @dataclass
@@ -104,6 +123,9 @@ class MemoryStore:
 
         # Adjacency index will be built lazily or on first access
         self._adjacency_index: AdjacencyIndex | None = None
+
+        # Store LLM client for consolidation
+        self._llm_client = self.config.llm_client
 
     def __enter__(self) -> MemoryStore:
         """Enter context manager, acquiring lock."""
@@ -208,7 +230,178 @@ class MemoryStore:
         # Insert via backend (dedup happens inside)
         entry_id = self._backend.insert_entry(entry)
 
+        # Auto-link: find candidate entries and create links
+        if self.config.enable_auto_link:
+            self._auto_link_entry(entry_id, populated_anchor, scope, tags)
+
         return entry_id
+
+    def _auto_link_entry(
+        self,
+        entry_id: str,
+        anchor: dict,
+        scope: list[str],
+        tags: list[str] | None,
+    ) -> None:
+        """Auto-link a new entry to similar existing entries."""
+        from datetime import datetime, timezone, timedelta
+
+        # 1. Get candidates: all active entries in overlapping scope
+        candidates = self._backend.find_entries(EntryFilter(status="active"))
+
+        # 2. Exclude self
+        candidates = [e for e in candidates if e.id != entry_id]
+
+        if not candidates:
+            return
+
+        # 3. HYBRID candidate selection (expert review feedback):
+        #    Score ALL candidates by anchor similarity, then take top-20 by score
+        #    This catches both recent and semantically similar entries
+        scored_candidates: list[tuple[float, MemoryEntry]] = []
+        for candidate in candidates:
+            score = self._scorer.score(anchor, candidate.anchor)
+            scored_candidates.append((score, candidate))
+
+        scored_candidates.sort(key=lambda x: -x[0])
+        top_candidates = scored_candidates[:20]
+
+        # 4. Create links for candidates above threshold
+        links_created = 0
+        now = now_iso()
+
+        for sim_score, candidate in top_candidates:
+            if links_created >= self.config.max_links_per_insert:
+                break
+
+            if sim_score >= self.config.link_threshold:
+                # Check if link already exists (in either direction)
+                existing = self._backend.find_links(source_id=entry_id, target_id=candidate.id)
+                existing += self._backend.find_links(source_id=candidate.id, target_id=entry_id)
+                if existing:
+                    continue
+
+                link = ChainLink(
+                    link_id="",
+                    source_id=entry_id,
+                    target_id=candidate.id,
+                    directed=True,
+                    note=None,
+                    strength=sim_score,
+                    created_at=now,
+                    created_by="auto",
+                )
+                self._backend.insert_link(link)
+                links_created += 1
+
+                # [D4] Update chain_refs on both entries
+                self._update_chain_refs(entry_id, candidate.id, link.link_id)
+                self._update_chain_refs(candidate.id, entry_id, link.link_id)
+
+        # 5. Same-session detection: link to entries within session window
+        if links_created < self.config.max_links_per_insert:
+            now_dt = datetime.now(timezone.utc)
+
+            for sim_score, candidate in top_candidates:
+                if links_created >= self.config.max_links_per_insert:
+                    break
+
+                # Check if within session window
+                try:
+                    candidate_dt = datetime.fromisoformat(candidate.created_at.replace("Z", "+00:00"))
+                    if abs((now_dt - candidate_dt).total_seconds()) < self.config.session_window_seconds:
+                        # Check if link already exists
+                        existing = self._backend.find_links(source_id=entry_id, target_id=candidate.id)
+                        existing += self._backend.find_links(source_id=candidate.id, target_id=entry_id)
+                        if existing:
+                            continue
+
+                        link = ChainLink(
+                            link_id="",
+                            source_id=entry_id,
+                            target_id=candidate.id,
+                            directed=False,  # Undirected for session links
+                            note="same-session",
+                            strength=self.config.same_session_strength,
+                            created_at=now,
+                            created_by="auto",
+                        )
+                        self._backend.insert_link(link)
+                        links_created += 1
+
+                        self._update_chain_refs(entry_id, candidate.id, link.link_id)
+                        self._update_chain_refs(candidate.id, entry_id, link.link_id)
+                except (ValueError, TypeError):
+                    continue
+
+        # 6. Invalidate adjacency index
+        self._adjacency_index = None
+
+    def _update_chain_refs(
+        self,
+        entry_id: str,
+        other_id: str,
+        link_id: str,
+    ) -> None:
+        """Update chain_refs on an entry to include a new link."""
+        entry = self._backend.get_entry(entry_id)
+        if entry is None:
+            return
+
+        refs = entry.chain_refs
+        if not isinstance(refs, dict):
+            refs = {"inbound": [], "outbound": []}
+
+        outbound = list(refs.get("outbound", []))
+        if link_id not in outbound:
+            outbound.append(link_id)
+
+        self._backend.update_entry(entry_id, {
+            "chain_refs": {"inbound": refs.get("inbound", []), "outbound": outbound}
+        })
+
+    def _hebbian_reinforce(self, results: list[ScoredEntry]) -> None:
+        """Hebbian reinforcement: strengthen or create links between co-retrieved entries."""
+        from itertools import combinations
+
+        now = now_iso()
+        new_links_created = False
+
+        for a, b in combinations(results, 2):
+            a_id = a.entry.id
+            b_id = b.entry.id
+
+            # Check existing link in either direction
+            links_ab = self._backend.find_links(source_id=a_id, target_id=b_id)
+            links_ba = self._backend.find_links(source_id=b_id, target_id=a_id)
+            existing = links_ab + links_ba
+
+            if existing:
+                # Bump strength on existing link
+                link = existing[0]
+                new_strength = min(1.0, link.strength + self.config.hebbian_bump_amount)
+                self._backend.update_link(link.link_id, {"strength": new_strength})
+            else:
+                # Create new undirected link
+                link = ChainLink(
+                    link_id="",
+                    source_id=a_id,
+                    target_id=b_id,
+                    directed=False,
+                    note="co-retrieval",
+                    strength=self.config.hebbian_new_strength,
+                    created_at=now,
+                    created_by="co-retrieval",
+                )
+                self._backend.insert_link(link)
+                new_links_created = True
+
+                # Update chain_refs
+                self._update_chain_refs(a_id, b_id, link.link_id)
+                self._update_chain_refs(b_id, a_id, link.link_id)
+
+        if new_links_created:
+            self._adjacency_index = None
 
     # === Read Path (3-stage pipeline) ===
 
@@ -257,6 +450,10 @@ class MemoryStore:
 
         # Stage 3: Context assembly
         results = self._stage3_assemble(anchor_scores, chain_activations, k)
+
+        # Hebbian reinforcement: strengthen/create links between co-retrieved entries
+        if self.config.enable_hebbian and len(results) >= 2:
+            self._hebbian_reinforce(results[:self.config.hebbian_top_k])
 
         # Bump access counts for returned entries
         for scored in results:
@@ -416,11 +613,22 @@ class MemoryStore:
 
         return {"entry": entry, "neighbors": neighbors}
 
-    # === Consolidation stub ===
+    # === Consolidation ===
 
     def consolidate(self, *, scope: str | None = None, max_entries: int = 50) -> dict:
-        """Stub for Phase 3.b. Returns empty stats."""
-        return {"entries_processed": 0, "links_created": 0, "anchors_enriched": 0}
+        """Run the consolidation cycle (sleep).
+
+        Requires an LLM client to be configured. See ADR 0002.
+        """
+        if self._llm_client is None:
+            raise ConsolidationNotConfigured(
+                "Consolidation requires an LLM client. "
+                "Set TinyMemConfig.llm_client before calling consolidate()."
+            )
+        from tinymem.consolidation.cycle import ConsolidationCycle
+        cycle = ConsolidationCycle(self, self._llm_client)
+        result = cycle.run(scope=scope, max_entries=max_entries)
+        return asdict(result)
 
     # === Stats ===
 

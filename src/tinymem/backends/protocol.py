@@ -59,6 +59,10 @@ class StorageBackend(Protocol):
         """Find chain links by source or target ID."""
         ...
 
+    def update_link(self, link_id: str, patch: dict) -> None:
+        """Update an existing chain link with a partial patch."""
+        ...
+
     def delete_link(self, link_id: str) -> None:
         """Delete a chain link by ID."""
         ...
