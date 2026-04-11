@@ -672,3 +672,56 @@ class MemoryStore:
             anchor_coverage=anchor_coverage,
             scope_distribution=scope_distribution,
         )
+
+    # === Serialization helpers ===
+
+    def recall_to_toon(
+        self,
+        query_anchor: dict,
+        *,
+        max_hops: int | None = None,
+        k: int | None = None,
+        include_score: bool = True,
+        include_source: bool = True,
+    ) -> str:
+        """Recall memories and return results in TOON format.
+
+        Convenience method combining recall_memory() + scored_entries_to_toon().
+        Ideal for LLM context injection.
+
+        Raises:
+            TOONNotAvailable: If toon-format is not installed.
+        """
+        from tinymem.serialization.toon_serializer import scored_entries_to_toon
+        results = self.recall_memory(query_anchor, max_hops=max_hops, k=k)
+        return scored_entries_to_toon(
+            results, include_score=include_score, include_source=include_source
+        )
+
+    def estimate_savings(
+        self,
+        query_anchor: dict,
+        *,
+        max_hops: int | None = None,
+        k: int | None = None,
+    ) -> dict[str, float]:
+        """Estimate token savings of TOON vs JSON for a recall result.
+
+        Useful for measuring Claim 3 (≥30% token savings).
+        Falls back to character-count heuristic if tiktoken is unavailable.
+        """
+        from tinymem.serialization.toon_serializer import (
+            estimate_token_savings,
+            scored_entries_to_toon,
+            entry_to_dict,
+        )
+        results = self.recall_memory(query_anchor, max_hops=max_hops, k=k)
+        if not results:
+            return {"json_chars": 0, "toon_chars": 0, "char_savings_percent": 0.0}
+        data = []
+        for se in results:
+            d = entry_to_dict(se.entry)
+            d["_score"] = round(se.score, 4)
+            d["_source"] = se.source
+            data.append(d)
+        return estimate_token_savings(data)
